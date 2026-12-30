@@ -1,0 +1,48 @@
+@import '@fontsource-variable/inter';
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --color-brand-50: #f0fdfa;
+  --color-brand-100: #ccfbf1;
+  --color-brand-200: #99f6e4;
+  --color-brand-500: #14b8a6;
+  --color-brand-600: #0d9488;
+  --color-brand-700: #0f766e;
+  --color-brand-800: #115e59;
+  --color-brand-900: #134e4a;
+  --animate-in: rise 0.25s ease-out both;
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: none; }
+  }
+}
+
+@layer base {
+  body { @apply bg-slate-50 text-slate-900 antialiased; }
+  :focus-visible { @apply outline-2 outline-offset-2 outline-brand-600; }
+  button:not(:disabled), select, summary, [type='checkbox'], [type='radio'] { cursor: pointer; }
+  h1, h2, h3 { text-wrap: balance; }
+}
+
+@layer components {
+  .control {
+    @apply block w-full min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-base sm:text-sm text-slate-900 placeholder:text-slate-400 transition;
+    @apply focus:border-brand-600 focus:outline-2 focus:outline-offset-0 focus:outline-brand-200 disabled:bg-slate-100;
+  }
+  .card { @apply rounded-2xl border border-slate-200 bg-white shadow-sm; }
+  dialog.modal { @apply m-auto w-[calc(100%-2rem)] max-h-[90dvh] overflow-y-auto rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-900/50; }
+  dialog.modal[open] { @apply animate-in; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+@media print {
+  body * { visibility: hidden; }
+  .printable, .printable * { visibility: visible; }
+  .printable { position: absolute; inset: 0; }
+  dialog.modal { position: static; max-height: none; box-shadow: none; }
+  .no-print { display: none !important; }
+}

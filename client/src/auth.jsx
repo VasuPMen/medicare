@@ -6,7 +6,7 @@ const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
 
 export const homeFor = (role) =>
-  ({ patient: '/dashboard', doctor: '/doctor-dashboard', pharmacy: '/pharmacy-dashboard', admin: '/admin' })[role] || '/';
+  ({ patient: '/dashboard', doctor: '/doctor-dashboard', pharmacy: '/pharmacy-dashboard', lab: '/lab-dashboard', admin: '/admin' })[role] || '/';
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(undefined); // undefined = still checking

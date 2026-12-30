@@ -13,10 +13,36 @@ export async function api(path, { method = 'GET', body } = {}) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('medicare:signed-out'));
-    throw Object.assign(new Error(data.error || 'The server is not responding. Please try again.'), { status: res.status });
+    throw Object.assign(new Error(data.error || 'The server is not responding. Please try again.'), { status: res.status, fields: data.fields });
   }
   return data;
 }
+
+async function raw(path, options) {
+  let res;
+  try {
+    res = await fetch(`/api${path}`, { credentials: 'same-origin', ...options });
+  } catch {
+    throw new Error('Cannot reach the server. Check your connection and try again.');
+  }
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'The server is not responding. Please try again.');
+  return res;
+}
+
+export const uploadFile = (path, file) =>
+  raw(path, { method: 'POST', headers: { 'X-Requested-With': 'medicare', 'Content-Type': file.type }, body: file });
+
+export async function downloadFile(path, name) {
+  const url = URL.createObjectURL(await (await raw(path)).blob());
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  URL.revokeObjectURL(url);
+}
+
+/** "?a=1&b=2" from the values that are set. */
+export const query = (params) => {
+  const s = new URLSearchParams(Object.entries(params).filter(([, v]) => v && v !== 1)).toString();
+  return s ? `?${s}` : '';
+};
 
 export const ZONE = 'Asia/Kolkata';
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });

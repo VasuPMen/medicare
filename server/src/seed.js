@@ -4,7 +4,7 @@ import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 import { pathToFileURL } from 'node:url';
 import { config, assertConfig } from './config.js';
-import { User, Medicine, Inventory, Appointment, Prescription, Order } from './models.js';
+import { LabTest, User, Medicine, Inventory, Appointment, Prescription, Order } from './models.js';
 import { getSettings, toDate, localDate, addDays } from './lib.js';
 import { newCode } from './services.js';
 
@@ -30,18 +30,26 @@ async function upsertUser(data, password) {
   return User.create({ ...data, status: 'active', passwordHash: await bcrypt.hash(password, 11) });
 }
 
+const LAB_TESTS = [
+  ['Complete blood count', 35000], ['Blood sugar (fasting)', 12000], ['Lipid profile', 60000], ['Thyroid profile', 55000],
+  ['Liver function test', 70000], ['Urine routine', 15000], ['Chest X-ray', 45000], ['ECG', 30000],
+];
+
 export async function seed({ demo = false, adminEmail, adminPassword } = {}) {
   await getSettings();
   for (const [name, category, requiresPrescription] of MEDICINES) {
     await Medicine.updateOne({ name }, { $setOnInsert: { name, category, requiresPrescription } }, { upsert: true });
   }
+  for (const [name, price] of LAB_TESTS) await LabTest.updateOne({ name }, { $setOnInsert: { name, price } }, { upsert: true });
   await upsertUser({ name: 'Administrator', email: adminEmail, role: 'admin' }, adminPassword);
   if (!demo) return;
 
-  const doctor = await upsertUser({ name: 'Priya Sharma', email: 'doctor@medicare.test', role: 'doctor', specialization: 'General Medicine', licenseNumber: 'DEMO-DOC-1', availability: { days: [0, 1, 2, 3, 4, 5, 6] } }, DEMO_PASSWORD);
-  await upsertUser({ name: 'Arjun Mehta', email: 'cardio@medicare.test', role: 'doctor', specialization: 'Cardiology', licenseNumber: 'DEMO-DOC-2' }, DEMO_PASSWORD);
+  const doctor = await upsertUser({ name: 'Priya Sharma', email: 'doctor@medicare.test', role: 'doctor', specialization: 'General Medicine', licenseNumber: 'DEMO-DOC-1', fee: 50000, availability: { days: [0, 1, 2, 3, 4, 5, 6] } }, DEMO_PASSWORD);
+  await upsertUser({ name: 'Arjun Mehta', email: 'cardio@medicare.test', role: 'doctor', specialization: 'Cardiology', licenseNumber: 'DEMO-DOC-2', fee: 80000 }, DEMO_PASSWORD);
   const patient = await upsertUser({ name: 'Rahul Verma', email: 'patient@medicare.test', role: 'patient', phone: '9000000001', address: '12 Lake View Road', medicalHistory: { allergies: [{ name: 'Penicillin', severity: 'severe' }], conditions: ['Hypertension'], surgeries: ['Appendectomy (2019)'], familyHistory: ['Diabetes (father)'] } }, DEMO_PASSWORD);
   const pharmacy = await upsertUser({ name: 'Neha Kapoor', email: 'pharmacy@medicare.test', role: 'pharmacy', pharmacyName: 'CityCare Pharmacy', licenseNumber: 'DEMO-PH-1', address: '4 Market Street', phone: '9000000002' }, DEMO_PASSWORD);
+
+  await upsertUser({ name: 'Kiran Rao', email: 'lab@medicare.test', role: 'lab', labName: 'HealthFirst Diagnostics', licenseNumber: 'DEMO-LAB-1', address: '21 Station Road', phone: '9000000003' }, DEMO_PASSWORD);
 
   const meds = await Medicine.find();
   const med = (n) => meds.find((m) => m.name === n);

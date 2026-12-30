@@ -8,13 +8,19 @@ const userSchema = new Schema({
   name: { type: String, required: true, trim: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true, select: false },
-  role: { type: String, enum: ['patient', 'doctor', 'pharmacy', 'admin'], required: true, index: true },
-  status: { type: String, enum: ['active', 'pending', 'suspended'], default: 'active' },
+  role: { type: String, enum: ['patient', 'doctor', 'pharmacy', 'lab', 'admin'], required: true, index: true },
+  status: { type: String, enum: ['active', 'suspended', 'removed'], default: 'active' },
+  removedEmail: String, // kept for history; the address itself becomes free to use again
+  emailVerified: Boolean, // false only while a new sign-up has not confirmed the address
+  verifyTokenHash: { type: String, select: false },
+  verifyExpires: { type: Date, select: false },
+  fee: Number, // doctor's consultation fee in paise
   phone: String,
   address: String,
   specialization: String,
   licenseNumber: String,
   pharmacyName: String,
+  labName: String,
   availability: {
     days: { type: [Number], default: [1, 2, 3, 4, 5, 6] },
     start: { type: String, default: '09:00' },
@@ -42,7 +48,18 @@ const appointmentSchema = new Schema({
   reason: String,
   status: { type: String, enum: ['scheduled', 'completed', 'cancelled', 'no-show'], default: 'scheduled' },
   cancelReason: String,
-  doctorNotes: String,
+  symptoms: String,
+  diagnosis: String,
+  doctorNotes: String, // advice the patient reads
+  followUp: String,
+  fee: Number, // the doctor's fee when the visit was booked, in paise
+  bill: {
+    number: String,
+    amount: Number,
+    status: { type: String, enum: ['unpaid', 'paid'] },
+    method: String,
+    paidAt: Date,
+  },
   vitals: { heartRate: Number, temperature: Number, bloodPressure: String, glucose: Number },
 }, opts);
 // The database itself rejects double booking.
@@ -72,6 +89,7 @@ const prescriptionSchema = new Schema({
   code: { type: String, required: true, unique: true },
   patient: ref('User', { required: true, index: true }),
   doctor: ref('User', { required: true, index: true }),
+  appointment: ref('Appointment'), // the visit it was written in, if any
   items: [{ _id: false, medicine: ref('Medicine'), name: String, dosage: String, frequency: String, duration: String, quantity: Number }],
   instructions: String,
   status: { type: String, enum: ['pending', 'sent', 'filled', 'cancelled'], default: 'pending' },
@@ -134,15 +152,65 @@ const settingSchema = new Schema({
   slotMinutes: { type: Number, default: 30 },
   cancelCutoffHours: { type: Number, default: 2 },
   prescriptionValidDays: { type: Number, default: 30 },
+  categories: { type: [String], default: [] }, // medicine categories added by the administrator
   specialties: {
     type: [String],
     default: ['General Medicine', 'Cardiology', 'Dermatology', 'Pediatrics', 'Orthopedics', 'Neurology', 'Psychiatry', 'Gynecology'],
   },
 });
 
+const labTestSchema = new Schema({
+  name: { type: String, required: true, unique: true, trim: true },
+  price: { type: Number, required: true }, // paise
+  active: { type: Boolean, default: true },
+}, opts);
+
+const labOrderSchema = new Schema({
+  code: { type: String, unique: true },
+  patient: ref('User', { required: true, index: true }),
+  doctor: ref('User', { required: true }),
+  appointment: ref('Appointment'),
+  lab: ref('User', { index: true }),
+  tests: [{ _id: false, name: String, price: Number }],
+  total: Number,
+  note: String,
+  status: { type: String, enum: ['ordered', 'sent', 'collected', 'completed', 'cancelled'], default: 'ordered' },
+  payment: {
+    status: { type: String, enum: ['unpaid', 'paid', 'refund-due'], default: 'unpaid' },
+    method: String,
+    paidAt: Date,
+  },
+  completedAt: Date,
+  // Money a laboratory owes back after returning a paid order. The order can then be paid again elsewhere.
+  refunds: [{ lab: ref('User'), amount: Number, method: String, status: { type: String, enum: ['due', 'refunded'], default: 'due' }, refundedAt: Date }],
+}, opts);
+
+const reportSchema = new Schema({
+  labOrder: ref('LabOrder'),
+  patient: ref('User', { required: true, index: true }),
+  uploadedBy: ref('User', { required: true }),
+  title: { type: String, required: true },
+  type: String,
+  extension: String,
+  size: Number,
+  data: { type: Buffer, select: false },
+}, opts);
+
 const counterSchema = new Schema({ _id: String, value: Number });
 
+// A doctor's summary about a patient. Only the doctor who wrote it may change it.
+const clinicalNoteSchema = new Schema({
+  patient: ref('User', { required: true, index: true }),
+  doctor: ref('User', { required: true }),
+  text: { type: String, required: true },
+  shared: { type: Boolean, default: false }, // whether the patient can read it
+}, opts);
+
+export const ClinicalNote = model('ClinicalNote', clinicalNoteSchema);
 export const User = model('User', userSchema);
+export const Report = model('Report', reportSchema);
+export const LabTest = model('LabTest', labTestSchema);
+export const LabOrder = model('LabOrder', labOrderSchema);
 export const Appointment = model('Appointment', appointmentSchema);
 export const Medicine = model('Medicine', medicineSchema);
 export const Inventory = model('Inventory', inventorySchema);

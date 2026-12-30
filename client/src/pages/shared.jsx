@@ -1,22 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Clock, MessageSquare, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, MessageSquare, Send, Trash2 } from 'lucide-react';
 import { api, fmtDate, fmtDateTime, today } from '../api';
 import { useAuth } from '../auth';
 import { initials } from '../layout';
 import { Badge, Button, Card, cx, Empty, Form, Input, Load, PageHeader, Submit, useAction, useData, useToast } from '../ui';
-
-export function Pending() {
-  const { setUser } = useAuth();
-  const [run, busy] = useAction();
-  return (
-    <div className="mx-auto max-w-lg">
-      <Empty icon={Clock} title="Waiting for approval">
-        <p>An administrator is checking your licence details. You will get access once your account is approved.</p>
-        <Button className="mt-4" busy={busy} onClick={() => run(async () => setUser((await api('/auth/me')).user))}>Check again</Button>
-      </Empty>
-    </div>
-  );
-}
 
 export function Profile() {
   const { user, setUser } = useAuth();
@@ -38,6 +25,7 @@ export function Profile() {
             <Input label="Full name" name="name" required defaultValue={user.name} maxLength={80} />
             <Input label="Phone" name="phone" type="tel" defaultValue={user.phone} maxLength={20} />
             {user.role === 'doctor' && <Input label="Specialization" name="specialization" defaultValue={user.specialization} maxLength={80} />}
+            {user.role === 'lab' && <Input label="Laboratory name" name="labName" defaultValue={user.labName} maxLength={100} />}
             {user.role === 'pharmacy' && <Input label="Pharmacy name" name="pharmacyName" defaultValue={user.pharmacyName} maxLength={100} />}
             <Input className="sm:col-span-2" label="Address" name="address" defaultValue={user.address} maxLength={250} />
           </div>
@@ -107,7 +95,7 @@ export function Settings() {
   return (
     <div className="mx-auto max-w-2xl space-y-5">
       <PageHeader title="Settings" subtitle="Security and preferences." />
-      {user.role === 'doctor' && user.status === 'active' && <Availability />}
+      {user.role === 'doctor' && <Availability />}
       <Card title="Change password">
         <Form onSubmit={async (d, form) => {
           if (d.next !== d.confirm) throw new Error('The two new passwords do not match');

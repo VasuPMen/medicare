@@ -2,10 +2,13 @@ import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { useAuth, homeFor } from './auth';
 import { Layout } from './layout';
 import { Spinner } from './ui';
-import { Forgot, Landing, Login, NotFound, Register, Reset } from './pages/public';
-import { Messages, Pending, Profile, Settings } from './pages/shared';
+import { Forgot, Landing, Login, NotFound, Register, Reset, VerifyEmail } from './pages/public';
+import { Messages, Profile, Settings } from './pages/shared';
 import * as P from './pages/patient';
+import { PatientReports } from './pages/reports';
+import { AdminLabTests, LabOrders, LabOverview, PatientLabTests } from './pages/lab';
 import * as D from './pages/doctor';
+import { PatientPage, VisitEditPage, VisitPage } from './pages/consultation';
 import * as Ph from './pages/pharmacy';
 import * as S from './pages/pharmacy-stock';
 import * as A from './pages/admin';
@@ -22,7 +25,6 @@ function Protected() {
 function Only({ role }) {
   const { user } = useAuth();
   if (user.role !== role) return <Navigate to={homeFor(user.role)} replace />;
-  if (user.status !== 'active') return <Pending />;
   return <Outlet />;
 }
 
@@ -34,6 +36,7 @@ export default function App() {
       <Route path="/register" element={<Register />} />
       <Route path="/forgot-password" element={<Forgot />} />
       <Route path="/reset-password" element={<Reset />} />
+      <Route path="/verify-email" element={<VerifyEmail />} />
 
       <Route element={<Protected />}>
         <Route path="/profile" element={<Profile />} />
@@ -42,15 +45,21 @@ export default function App() {
         <Route path="/dashboard" element={<Only role="patient" />}>
           <Route index element={<P.Overview />} />
           <Route path="appointments" element={<P.Appointments />} />
+          <Route path="appointments/book" element={<P.BookAppointment />} />
           <Route path="prescriptions" element={<P.Prescriptions />} />
           <Route path="messages" element={<Messages />} />
+          <Route path="reports" element={<PatientReports />} />
+          <Route path="lab-tests" element={<PatientLabTests />} />
         </Route>
 
         <Route path="/doctor-dashboard" element={<Only role="doctor" />}>
           <Route index element={<D.Overview />} />
           <Route path="appointments" element={<D.Appointments />} />
+          <Route path="appointments/:id" element={<VisitPage />} />
           <Route path="patients" element={<D.Patients />} />
-          <Route path="prescriptions" element={<D.Prescriptions />} />
+          <Route path="patients/:id" element={<PatientPage />} />
+          <Route path="patients/:id/visits/:visitId" element={<VisitEditPage />} />
+          <Route path="prescriptions" element={<Navigate to="/doctor-dashboard" replace />} />
           <Route path="messages" element={<Messages />} />
         </Route>
 
@@ -63,14 +72,20 @@ export default function App() {
           <Route path="reports" element={<S.Reports />} />
         </Route>
 
+        <Route path="/lab-dashboard" element={<Only role="lab" />}>
+          <Route index element={<LabOverview />} />
+          <Route path="orders" element={<LabOrders />} />
+        </Route>
+
         <Route path="/admin" element={<Only role="admin" />}>
           <Route index element={<A.Overview />} />
           <Route path="users" element={<A.Users />} />
+          <Route path="specialties" element={<A.Specialties />} />
           <Route path="appointments" element={<A.Appointments />} />
           <Route path="orders" element={<A.Orders />} />
           <Route path="medicines" element={<A.Medicines />} />
-          <Route path="settings" element={<A.PlatformSettings />} />
           <Route path="audit" element={<A.AuditLog />} />
+          <Route path="lab-tests" element={<AdminLabTests />} />
         </Route>
       </Route>
 

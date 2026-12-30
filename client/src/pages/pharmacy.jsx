@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, IndianRupee, PackageCheck, ShoppingBag } from 'lucide-react';
-import { api, fmtDate, fmtDateTime, money, toPaise } from '../api';
+import { api, fmtDate, fmtDateTime, money, toPaise, query as qs } from '../api';
 import { useAuth } from '../auth';
-import { Badge, Button, buttonClass, Card, Confirm, Empty, Form, Input, Load, Modal, PageHeader, SearchBox, Select, Stat, Submit, Table, Tabs, useAction, useData, useToast } from '../ui';
+import { ReceiptSheet } from './records';
+import { Badge, Button, buttonClass, Card, Confirm, Empty, Form, Input, Load, Modal, PageHeader, SearchBox, Select, Stat, Submit, Table, Tabs, useAction, useData, useToast, Pager, useDebounced } from '../ui';
 
 const units = (o) => o.items.reduce((s, i) => s + i.qty, 0);
 
@@ -113,11 +114,15 @@ const TABS = [
 ];
 
 export function Orders() {
-  const state = useData('/pharmacy/orders');
+  const { user } = useAuth();
+  const [receipt, setReceipt] = useState(null);
   const toast = useToast();
   const [run, busy] = useAction();
   const [tab, setTab] = useState('placed');
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const q = useDebounced(query.trim());
+  const state = useData(`/pharmacy/orders${qs({ status: tab, q, page })}`, { keep: true });
   const [viewing, setViewing] = useState(null);
   const [paying, setPaying] = useState(null);
   const [cancelling, setCancelling] = useState(null);
@@ -139,6 +144,7 @@ export function Orders() {
         {o.status === 'ready' && o.fulfilment === 'pickup' && (paid ? primary('Hand over', 'complete', 'Order completed') : pay)}
         {o.status === 'in-transit' && (paid ? primary('Mark delivered', 'complete', 'Order delivered') : pay)}
         {o.payment.status === 'refund-due' && primary('Mark refunded', 'refund', 'Refund recorded')}
+        {o.payment.paidAt && <Button small variant="secondary" onClick={() => setReceipt(o)}>Receipt</Button>}
         <Button small variant="secondary" onClick={() => setViewing(o)}>Details</Button>
         {['placed', 'processing', 'ready'].includes(o.status) && <Button small variant="danger" onClick={() => setCancelling(o)}>{o.status === 'placed' ? 'Reject' : 'Cancel'}</Button>}
       </>
@@ -148,15 +154,12 @@ export function Orders() {
   return (
     <>
       <PageHeader title="Orders" subtitle="Online orders and counter sales.">
-        <SearchBox value={query} onChange={setQuery} placeholder="Order number or customer" />
+        <SearchBox value={query} onChange={(v) => { setQuery(v); setPage(1); }} placeholder="Order number or customer" />
       </PageHeader>
-      <Load state={state}>{({ orders }) => {
-        const found = orders.filter((o) => `${o.number} ${o.customerName}`.toLowerCase().includes(query.toLowerCase()));
-        const match = TABS.find((t) => t.value === tab).match;
-        const list = found.filter((o) => match.includes(o.status));
+      <Load state={state}>{({ orders: list, counts }) => {
         return (
           <>
-            <Tabs value={tab} onChange={setTab} tabs={TABS.map((t) => ({ value: t.value, label: t.label, count: found.filter((o) => t.match.includes(o.status)).length }))} />
+            <Tabs value={tab} onChange={(v) => { setTab(v); setPage(1); }} tabs={TABS.map((t) => ({ value: t.value, label: t.label, count: t.match.reduce((n, s) => n + (counts[s] || 0), 0) }))} />
             {!list.length ? <Empty icon={ShoppingBag} title="No orders here" /> : (
               <div className="grid gap-3 lg:grid-cols-2">
                 {list.map((o) => (
@@ -170,9 +173,11 @@ export function Orders() {
                 ))}
               </div>
             )}
+            <Pager data={state.data} onPage={setPage} />
           </>
         );
       }}</Load>
+      {receipt && <ReceiptSheet order={receipt} pharmacy={user} onClose={() => setReceipt(null)} />}
       {viewing && <OrderDetails order={viewing} onClose={() => setViewing(null)} />}
       {paying && <PayForm order={paying} onClose={() => setPaying(null)} onDone={() => { setPaying(null); state.reload(); }} />}
       {cancelling && (
@@ -185,28 +190,28 @@ export function Orders() {
 }
 
 export function Prescriptions() {
-  const state = useData('/pharmacy/prescriptions');
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState('sent');
+  const [page, setPage] = useState(1);
+  const q = useDebounced(query.trim());
+  const state = useData(`/pharmacy/prescriptions${qs({ status: tab, q, page })}`, { keep: true });
   return (
     <>
       <PageHeader title="Prescriptions" subtitle="Prescriptions sent to or filled by your pharmacy.">
-        <SearchBox value={query} onChange={setQuery} placeholder="Patient, code or medicine" />
+        <SearchBox value={query} onChange={(v) => { setQuery(v); setPage(1); }} placeholder="Patient, code or medicine" />
       </PageHeader>
-      <Load state={state}>{({ prescriptions }) => {
-        const list = prescriptions.filter((r) => r.status === tab && `${r.patient.name} ${r.code} ${r.items.map((i) => i.name).join(' ')}`.toLowerCase().includes(query.toLowerCase()));
-        return (
-          <>
-            <Tabs value={tab} onChange={setTab} tabs={[['sent', 'To fill'], ['filled', 'Filled']].map(([value, label]) => ({ value, label, count: prescriptions.filter((r) => r.status === value).length }))} />
-            <Table rows={list} empty="No prescriptions here" columns={[
-              { header: 'Patient', cell: (r) => <><span className="font-semibold">{r.patient.name}</span><span className="block text-xs text-slate-500">{r.code} · {fmtDate(r.createdAt)}</span></> },
-              { header: 'Doctor', cell: (r) => <>Dr. {r.doctor.name}<span className="block text-xs text-slate-500">{r.doctor.specialization}</span></> },
-              { header: 'Medicines', cell: (r) => r.items.map((i) => <span key={i.medicine} className="block">{i.name} × {i.quantity}<span className="text-slate-500"> · {i.dosage}, {i.frequency}</span></span>) },
-              { header: 'Order', right: true, cell: (r) => (r.order ? <Link to="/pharmacy-dashboard/orders" className="font-semibold text-brand-700 hover:underline">{r.order.number} <Badge value={r.order.status} /></Link> : '—') },
-            ]} />
-          </>
-        );
-      }}</Load>
+      <Load state={state}>{({ prescriptions, counts }) => (
+        <>
+          <Tabs value={tab} onChange={(v) => { setTab(v); setPage(1); }} tabs={[['sent', 'To fill'], ['filled', 'Filled']].map(([value, label]) => ({ value, label, count: counts[value] || 0 }))} />
+          <Table rows={prescriptions} empty="No prescriptions here" columns={[
+            { header: 'Patient', cell: (r) => <><span className="font-semibold">{r.patient.name}</span><span className="block text-xs text-slate-500">{r.code} · {fmtDate(r.createdAt)}</span></> },
+            { header: 'Doctor', cell: (r) => <>Dr. {r.doctor.name}<span className="block text-xs text-slate-500">{r.doctor.specialization}</span></> },
+            { header: 'Medicines', cell: (r) => r.items.map((i) => <span key={i.medicine} className="block">{i.name} × {i.quantity}<span className="text-slate-500"> · {i.dosage}, {i.frequency}</span></span>) },
+            { header: 'Order', right: true, cell: (r) => (r.order ? <Link to="/pharmacy-dashboard/orders" className="font-semibold text-brand-700 hover:underline">{r.order.number} <Badge value={r.order.status} /></Link> : '—') },
+          ]} />
+          <Pager data={state.data} onPage={setPage} />
+        </>
+      )}</Load>
     </>
   );
 }

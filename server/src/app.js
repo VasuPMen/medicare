@@ -12,6 +12,8 @@ import patient from './routes/patient.js';
 import doctor from './routes/doctor.js';
 import pharmacy from './routes/pharmacy.js';
 import admin from './routes/admin.js';
+import reports from './routes/reports.js';
+import lab from './routes/lab.js';
 
 export const app = express();
 
@@ -29,12 +31,14 @@ app.use('/api', (req, res, next) => {
 });
 
 app.get('/api/health', (req, res) => res.json({ status: 'OK', message: 'Server is running' }));
-app.get('/api/settings', async (req, res) => res.json({ settings: await getSettings() }));
+app.get('/api/settings', async (req, res) => res.json({ settings: await getSettings(), demoPayments: config.demoPayments }));
 app.use('/api/auth', auth);
 app.use('/api/patient', patient);
 app.use('/api/doctor', doctor);
 app.use('/api/pharmacy', pharmacy);
 app.use('/api/admin', admin);
+app.use('/api/lab', lab);
+app.use('/api', reports);
 app.use('/api', common);
 app.use('/api', () => { throw new HttpError(404, 'Not found'); });
 
@@ -47,6 +51,7 @@ if (fs.existsSync(dist)) {
 
 app.use((err, req, res, next) => {
   if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, fields: err.fields });
+  if (err.type === 'entity.too.large') return res.status(413).json({ error: 'The file is too large. The limit is 5 MB.' });
   if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'Invalid request' });
   console.error(err);
   res.status(500).json({ error: 'Something went wrong. Please try again.' });

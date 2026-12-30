@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import {
+import { FlaskConical, Stethoscope,
   Activity, BarChart3, Bell, Boxes, CalendarDays, ClipboardList, FileText, LayoutDashboard, LogOut, Menu, MessageSquare,
   Pill, ScrollText, Settings, ShoppingBag, ShoppingCart, UserRound, Users, X,
 } from 'lucide-react';
@@ -14,13 +14,14 @@ export const NAV = {
     item('/dashboard', 'Overview', LayoutDashboard),
     item('/dashboard/appointments', 'Appointments', CalendarDays),
     item('/dashboard/prescriptions', 'Prescriptions', Pill),
+    item('/dashboard/lab-tests', 'Lab tests', FlaskConical),
+    item('/dashboard/reports', 'Reports', FileText),
     item('/dashboard/messages', 'Messages', MessageSquare),
   ],
   doctor: [
     item('/doctor-dashboard', 'Overview', LayoutDashboard),
     item('/doctor-dashboard/appointments', 'Appointments', CalendarDays),
     item('/doctor-dashboard/patients', 'Patients', Users),
-    item('/doctor-dashboard/prescriptions', 'Prescriptions', Pill),
     item('/doctor-dashboard/messages', 'Messages', MessageSquare),
   ],
   pharmacy: [
@@ -31,17 +32,22 @@ export const NAV = {
     item('/pharmacy-dashboard/checkout', 'Checkout', ShoppingCart),
     item('/pharmacy-dashboard/reports', 'Reports', BarChart3),
   ],
+  lab: [
+    item('/lab-dashboard', 'Overview', LayoutDashboard),
+    item('/lab-dashboard/orders', 'Test orders', FlaskConical),
+  ],
   admin: [
     item('/admin', 'Overview', LayoutDashboard),
     item('/admin/users', 'Users', Users),
+    item('/admin/specialties', 'Specialties', Stethoscope),
     item('/admin/appointments', 'Appointments', CalendarDays),
     item('/admin/orders', 'Orders', ClipboardList),
     item('/admin/medicines', 'Medicines', Pill),
-    item('/admin/settings', 'Platform settings', Settings),
+    item('/admin/lab-tests', 'Lab tests', FlaskConical),
     item('/admin/audit', 'Activity log', ScrollText),
   ],
 };
-const PORTAL = { patient: 'Patient Portal', doctor: 'Healthcare Provider Portal', pharmacy: 'Pharmacy Portal', admin: 'Admin Portal' };
+const PORTAL = { patient: 'Patient Portal', doctor: 'Healthcare Provider Portal', pharmacy: 'Pharmacy Portal', lab: 'Laboratory Portal', admin: 'Admin Portal' };
 
 export function Brand({ to = '/', light }) {
   return (

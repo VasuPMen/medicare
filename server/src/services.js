@@ -1,8 +1,10 @@
 // Business rules shared by several roles: stock, orders, cancellations.
 import mongoose from 'mongoose';
 import crypto from 'node:crypto';
-import { Inventory, Order, Prescription, Appointment, Counter, User } from './models.js';
-import { fail, notify, getSettings, toDate } from './lib.js';
+import { returnToPatient } from './labOrders.js';
+import { appointmentMail } from './appointmentMail.js';
+import { Inventory, Order, Prescription, Appointment, Counter, User, LabOrder } from './models.js';
+import { fail, notify, getSettings, toDate, localDate, addDays } from './lib.js';
 
 export const tx = async (work) => {
   const session = await mongoose.startSession();
@@ -38,6 +40,11 @@ export async function nextOrderNumber() {
     { _id: 'order' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after' },
   );
   return `MED${12344 + c.value}`;
+}
+
+export async function nextBillNumber() {
+  const c = await Counter.findOneAndUpdate({ _id: 'bill' }, { $inc: { value: 1 } }, { upsert: true, returnDocument: 'after' });
+  return `VIS${1000 + c.value}`;
 }
 
 export const newCode = () => `RX-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
@@ -140,14 +147,14 @@ export async function freeSlots(doctor, date) {
 }
 
 /** Cancel everything still open for an account that is being suspended. */
-export async function closeOpenWork(user, adminId) {
-  const reason = 'Account suspended by the administrator';
+export async function closeOpenWork(user, adminId, reason = 'Account suspended by the administrator') {
   if (user.role === 'patient' || user.role === 'doctor') {
     const appts = await Appointment.find({ [user.role]: user._id, status: 'scheduled' });
     for (const a of appts) {
       a.status = 'cancelled';
       a.cancelReason = reason;
       await a.save();
+      appointmentMail(a, 'cancelled');
       const other = user.role === 'patient' ? a.doctor : a.patient;
       await notify(other, 'Appointment cancelled', `${a.date} at ${a.time} was cancelled`,
         user.role === 'patient' ? '/doctor-dashboard/appointments' : '/dashboard/appointments');
@@ -157,5 +164,32 @@ export async function closeOpenWork(user, adminId) {
     const orders = await Order.find({ [user.role]: user._id, status: { $in: CANCELLABLE } });
     for (const o of orders) await cancelOrder(o._id, adminId, reason);
   }
+  if (user.role === 'patient' || user.role === 'doctor') {
+    await LabOrder.updateMany({ [user.role]: user._id, status: { $in: ['ordered', 'sent'] }, 'payment.status': 'unpaid' }, { status: 'cancelled' });
+  }
+  if (user.role === 'lab') {
+    // Unfinished tests go back to the patient to send elsewhere.
+    for (const o of await LabOrder.find({ lab: user._id, status: { $in: ['sent', 'collected'] } })) {
+      returnToPatient(o);
+      await o.save();
+      await notify(o.patient, 'Choose another laboratory', `${o.code} can no longer be done there`, '/dashboard/lab-tests');
+    }
+  }
   await User.updateOne({ _id: user._id }, { $inc: { tokenVersion: 1 } });
 }
+
+/** Booking is allowed from today to 60 days ahead. */
+export async function bookableSlots(doctor, date) {
+  const today = localDate();
+  return date < today || date > addDays(today, 60) ? [] : freeSlots(doctor, date);
+}
+
+export async function assertSlot(doctor, date, time) {
+  if (!(await bookableSlots(doctor, date)).includes(time)) fail(409, 'That time is no longer available. Please pick another slot.');
+}
+
+/** The unique indexes are the final guard when two people book at once. */
+export const slotClash = (err) => {
+  if (err.code === 11000) fail(409, 'The patient or the doctor already has an appointment at that time');
+  throw err;
+};

@@ -40,15 +40,33 @@ Password for all of them: `Demo@12345`
 ## How the rules work
 
 - Sessions are signed tokens in an HttpOnly cookie. The server checks role and ownership on every request.
-- New doctors and pharmacies wait for admin approval.
+- Patients can register themselves. Only the administrator creates doctor and pharmacy accounts, and can also add or remove patients.
+- Removing an account blocks sign-in and cancels its open work; past records are kept.
 - Money is stored in paise; prices, tax and totals are always calculated on the server.
 - Orders: placed, processing, ready, in transit (delivery only), delivered or cancelled. Stock is reserved on accept.
 - Administrators cannot see prescriptions, medical history, visit notes or messages.
 
 ## Not included yet
 
-- Email delivery: the password reset link is printed in the server console (development only).
+- Password reset emails need the mail settings in `server/.env.example`. Without them, development prints the link in the server window.
 - Online payment: payments are recorded, not processed.
 - Video calls and file attachments.
 
 This has not had a legal or security review. Do not use it with real patient data until it has.
+
+## Lab tests and demo payments
+
+- The admin creates laboratory accounts and the test catalog with prices. The demo laboratory is `lab@medicare.test`, with the same password as the other demo accounts.
+- A doctor orders tests, the patient sends the order to a laboratory, the laboratory collects the sample and uploads the result, and the patient and doctor see it.
+- **Pay now** is a demo: no money moves. It is switched off on a production server unless `DEMO_PAYMENTS=true`.
+
+## Email, fees and files
+
+- New patients confirm their email before signing in. A production server without email settings skips this step.
+- Patients and doctors are emailed when an appointment is booked, moved or cancelled. Demo addresses ending in `.test` are never emailed.
+- A doctor's consultation fee is set by the admin. A completed visit gets a bill, which the doctor marks as paid.
+- Reports and scans (PDF, JPG or PNG, up to 5 MB) are stored in MongoDB and visible only to the patient and their doctors.
+
+## Starting catalog
+
+`npm run setup:catalog` fills the database in `MONGODB_URI` with medicines by category, specialties and doctors, pharmacies with stock, laboratories and lab tests. It only adds what is missing. New account passwords are written to `accounts.local.txt`, which Git ignores. The people, businesses, licence numbers and prices are placeholders: replace them with checked details before real use.

@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { User, Notification, Message, Appointment, Medicine } from '../models.js';
+import { User, Notification, Message, Appointment, Medicine, LabTest } from '../models.js';
 import { parse, fail, zId, zText, zOpt, zPassword, zTime, zDate, requireAuth, requireRole, signToken, emit } from '../lib.js';
 import { publicUser } from './auth.js';
 import { config } from '../config.js';
@@ -11,9 +11,10 @@ const router = Router();
 router.use(requireAuth);
 
 router.put('/me', async (req, res) => {
-  const data = parse(z.object({ name: zText(80), phone: zOpt(20), address: zOpt(250), pharmacyName: zOpt(100), specialization: zOpt(80) }), req.body);
+  const data = parse(z.object({ name: zText(80), phone: zOpt(20), address: zOpt(250), pharmacyName: zOpt(100), labName: zOpt(100), specialization: zOpt(80) }), req.body);
   if (req.user.role !== 'pharmacy') delete data.pharmacyName;
   if (req.user.role !== 'doctor') delete data.specialization;
+  if (req.user.role !== 'lab') delete data.labName;
   Object.assign(req.user, data);
   await req.user.save();
   res.json({ user: publicUser(req.user) });
@@ -90,10 +91,16 @@ router.get('/messages/:userId', chat, async (req, res) => {
 router.post('/messages/:userId', chat, async (req, res) => {
   const other = parse(zId, req.params.userId);
   await assertContact(req.user, other);
+  if (!(await User.exists({ _id: other, status: 'active' }))) fail(409, 'This account is no longer active');
   const { body } = parse(z.object({ body: zText(2000) }), req.body);
   const message = await Message.create({ from: req.user._id, to: other, body });
   emit(other, 'message', message);
   res.status(201).json({ message });
+});
+
+router.get('/lab-tests', requireRole('doctor', 'admin'), async (req, res) => {
+  const filter = req.user.role === 'admin' ? {} : { active: true };
+  res.json({ tests: await LabTest.find(filter).sort({ name: 1 }) });
 });
 
 router.get('/medicines', requireRole('doctor', 'pharmacy', 'admin'), async (req, res) => {

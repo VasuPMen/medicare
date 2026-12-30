@@ -23,6 +23,7 @@
   :focus-visible { @apply outline-2 outline-offset-2 outline-brand-600; }
   button:not(:disabled), select, summary, [type='checkbox'], [type='radio'] { cursor: pointer; }
   h1, h2, h3 { text-wrap: balance; }
+  * { scrollbar-width: thin; scrollbar-color: var(--color-slate-300) transparent; }
 }
 
 @layer components {
@@ -31,8 +32,21 @@
     @apply focus:border-brand-600 focus:outline-2 focus:outline-offset-0 focus:outline-brand-200 disabled:bg-slate-100;
   }
   .card { @apply rounded-2xl border border-slate-200 bg-white shadow-sm; }
-  dialog.modal { @apply m-auto w-[calc(100%-2rem)] max-h-[90dvh] overflow-y-auto rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-900/50; }
-  dialog.modal[open] { @apply animate-in; }
+  select.control {
+    @apply appearance-none truncate pr-10;
+    background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 0.75rem center;
+  }
+  select.control:disabled { background-color: var(--color-slate-100); }
+
+  /* Pop-ups: a bottom sheet on phones, a centred card on larger screens. */
+  dialog.modal { @apply mx-auto mt-auto mb-0 w-full max-w-full max-h-[92dvh] overflow-hidden rounded-t-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-900/50 sm:my-auto sm:w-[calc(100%-2rem)] sm:max-h-[90dvh] sm:rounded-2xl; }
+  dialog.modal[open] { @apply flex flex-col animate-in; }
+  .modal-body { @apply min-h-0 flex-1 overflow-y-auto overscroll-contain p-5 sm:px-6; }
+  /* The main button stays in view while a long form scrolls. */
+  .modal-body form > button[type='submit']:last-child {
+    @apply sticky bottom-0 min-h-11;
+    box-shadow: 0 0 0 0.5rem white, 0 1.75rem 0 0.5rem white;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -43,6 +57,14 @@
   body * { visibility: hidden; }
   .printable, .printable * { visibility: visible; }
   .printable { position: absolute; inset: 0; }
-  dialog.modal { position: static; max-height: none; box-shadow: none; }
+  dialog.modal { position: static; max-height: none; overflow: visible; box-shadow: none; }
+  .modal-body { overflow: visible; }
   .no-print { display: none !important; }
+}
+
+/* A pinned button must stay solid when disabled, or the form shows through it. */
+.modal-body form > button[type='submit']:last-child:disabled {
+  opacity: 1;
+  background-color: var(--color-slate-200);
+  color: var(--color-slate-500);
 }

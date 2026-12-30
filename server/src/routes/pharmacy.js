@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { Inventory, Medicine, Order, Prescription } from '../models.js';
-import { parse, fail, zId, zText, zOpt, zDate, requireAuth, requireRole, notify, getSettings, toDate, localDate, addDays } from '../lib.js';
+import { Inventory, Medicine, Order, Prescription, User } from '../models.js';
+import { parse, fail, zId, zText, zOpt, zDate, requireAuth, requireRole, notify, getSettings, toDate, localDate, addDays, paginate, countByStatus, zPage, escapeRegex } from '../lib.js';
 import { tx, inventoryView, priceItems, totals, nextOrderNumber, reserveStock, cancelOrder } from '../services.js';
 
 const router = Router();
@@ -88,11 +88,20 @@ router.get('/inventory/:id/movements', async (req, res) => {
 
 // Prescriptions sent to this pharmacy
 router.get('/prescriptions', async (req, res) => {
-  const items = await Prescription.find({ pharmacy: req.user._id }).sort({ createdAt: -1 }).limit(200)
-    .populate('patient', 'name phone').populate('doctor', 'name specialization');
-  const orders = await Order.find({ pharmacy: req.user._id, prescription: { $in: items.map((p) => p._id) }, status: { $ne: 'cancelled' } });
+  const q = parse(z.object({ status: z.enum(['sent', 'filled']).optional(), q: zOpt(80), page: zPage }), req.query);
+  const base = { pharmacy: req.user._id };
+  if (q.q) {
+    const rx = new RegExp(escapeRegex(q.q), 'i');
+    base.$or = [{ code: rx }, { 'items.name': rx }, { patient: { $in: await User.find({ name: rx }).distinct('_id') } }];
+  }
+  const { rows, info } = await paginate(Prescription, q.status ? { ...base, status: q.status } : base, {
+    page: q.page, sort: { createdAt: -1 }, refine: (x) => x.populate('patient', 'name phone').populate('doctor', 'name specialization'),
+  });
+  const orders = await Order.find({ pharmacy: req.user._id, prescription: { $in: rows.map((p) => p._id) }, status: { $ne: 'cancelled' } });
   res.json({
-    prescriptions: items.map((p) => {
+    ...info,
+    counts: await countByStatus(Prescription, base),
+    prescriptions: rows.map((p) => {
       const order = orders.find((o) => String(o.prescription) === String(p._id));
       return { ...p.toObject(), order: order && { number: order.number, status: order.status } };
     }),
@@ -111,8 +120,19 @@ router.get('/prescriptions/lookup/:code', async (req, res) => {
 });
 
 router.get('/orders', async (req, res) => {
-  const orders = await Order.find({ pharmacy: req.user._id }).sort({ createdAt: -1 }).limit(300).populate('prescription', 'code');
-  res.json({ orders });
+  const q = parse(z.object({
+    status: z.enum(['placed', 'processing', 'ready', 'in-transit', 'completed']).optional(), q: zOpt(80), page: zPage,
+  }), req.query);
+  const base = { pharmacy: req.user._id };
+  if (q.q) {
+    const rx = new RegExp(escapeRegex(q.q), 'i');
+    base.$or = [{ number: rx }, { customerName: rx }];
+  }
+  const status = q.status === 'completed' ? { $in: ['delivered', 'cancelled'] } : q.status;
+  const { rows, info } = await paginate(Order, status ? { ...base, status } : base, {
+    page: q.page, sort: { createdAt: -1 }, refine: (x) => x.populate('prescription', 'code'),
+  });
+  res.json({ orders: rows, counts: await countByStatus(Order, base), ...info });
 });
 
 const ownOrder = async (req, session) => {

@@ -5,7 +5,18 @@ import { api } from './api';
 export const cx = (...c) => c.filter(Boolean).join(' ');
 
 /* ---------- data loading ---------- */
-export function useData(path) {
+/** The value once it has stopped changing, so typing does not send a request per key. */
+export function useDebounced(value, ms = 300) {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return settled;
+}
+
+/** `keep` leaves the old results on screen while another page or filter loads. */
+export function useData(path, { keep = false } = {}) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
   const latest = useRef(path);
   latest.current = path;
@@ -21,11 +32,11 @@ export function useData(path) {
   }, [path]);
 
   useEffect(() => {
-    setState({ data: null, error: null, loading: !!path });
+    setState((s) => (keep && path && s.data ? { ...s, error: null } : { data: null, error: null, loading: !!path }));
     reload();
     window.addEventListener('medicare:notification', reload); // live refresh
     return () => window.removeEventListener('medicare:notification', reload);
-  }, [reload, path]);
+  }, [reload, path, keep]);
 
   return { ...state, reload };
 }
@@ -141,9 +152,75 @@ export function Select({ label, hint, className, children, ...props }) {
   return <Field label={label} hint={hint} className={className}><select className="control" {...props}>{children}</select></Field>;
 }
 
+/** A dropdown you can type in. The chosen value is submitted under `name`. */
+export function SearchSelect({ label, name, options, defaultValue = '', required, placeholder, className, disabled, hint, onChange }) {
+  const id = useId();
+  const input = useRef(null);
+  const list = useRef(null);
+  const [value, setValue] = useState(defaultValue);
+  const [query, setQuery] = useState(null); // null until the user types
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const chosen = options.find((o) => o.value === value);
+  const words = (query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = options.filter((o) => words.every((w) => `${o.label} ${o.hint || ''}`.toLowerCase().includes(w)));
+
+  // The browser blocks the form until something from the list is picked.
+  useEffect(() => { input.current.setCustomValidity(required && !chosen ? 'Choose one from the list' : ''); }, [required, chosen]);
+  useEffect(() => { if (open) list.current?.children[active]?.scrollIntoView({ block: 'nearest' }); }, [open, active]);
+
+  const show = () => { if (!open) { setOpen(true); setActive(0); } };
+  const close = () => { setOpen(false); setQuery(null); };
+  const select = (v) => { if (v !== value) { setValue(v); onChange?.(v); } };
+  const pick = (o) => { select(o.value); close(); };
+
+  function onKeyDown(e) {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!open) return show();
+      setActive((i) => Math.max(0, Math.min(shown.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1))));
+    } else if (e.key === 'Enter' && open) {
+      e.preventDefault();
+      if (shown[active]) pick(shown[active]);
+    } else if (e.key === 'Escape' && open) {
+      e.preventDefault(); // close the list, not the pop-up around it
+      close();
+    }
+  }
+
+  return (
+    <div className={className}>
+      <label htmlFor={id} className="mb-1.5 block text-sm font-medium text-slate-700">{label}</label>
+      <div className="relative">
+        <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400" />
+        <input ref={input} id={id} className="control pl-9" role="combobox" aria-expanded={open} aria-controls={`${id}-list`} aria-autocomplete="list"
+          aria-activedescendant={open && shown[active] ? `${id}-${active}` : undefined} autoComplete="off" required={required} disabled={disabled}
+          placeholder={placeholder} value={query ?? chosen?.label ?? ''} onClick={show} onKeyDown={onKeyDown} onBlur={close}
+          onFocus={(e) => e.target.select()}
+          onChange={(e) => { setQuery(e.target.value); select(''); setOpen(true); setActive(0); }} />
+      </div>
+      <input type="hidden" name={name} value={value} />
+      {hint && <p className="mt-1 text-xs text-slate-500">{hint}</p>}
+      {open && (
+        <ul ref={list} id={`${id}-list`} role="listbox" aria-label={label} onMouseDown={(e) => e.preventDefault()}
+          className="mt-1 max-h-56 overflow-y-auto rounded-lg border border-slate-200 bg-white py-1 shadow-lg">
+          {shown.map((o, i) => (
+            <li key={o.value} id={`${id}-${i}`} role="option" aria-selected={o.value === value} onClick={() => pick(o)} onMouseMove={() => setActive(i)}
+              className={cx('flex min-h-10 cursor-pointer items-center justify-between gap-3 px-3 py-1.5 text-sm', i === active && 'bg-brand-50', o.value === value && 'font-semibold text-brand-800')}>
+              <span>{o.label}</span>
+              {o.hint && <span className="shrink-0 text-xs font-normal text-slate-500">{o.hint}</span>}
+            </li>
+          ))}
+          {!shown.length && <li className="px-3 py-2 text-sm text-slate-500">No match found</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export function SearchBox({ value, onChange, placeholder }) {
   return (
-    <div className="relative w-full sm:max-w-xs">
+    <div className="relative w-full sm:w-64">
       <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-slate-400" />
       <input type="search" aria-label={placeholder} placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} className="control pl-9" />
     </div>
@@ -171,7 +248,7 @@ export function Form({ onSubmit, children, className }) {
   return (
     <FormContext.Provider value={busy}>
       <form onSubmit={submit} className={cx('space-y-4', className)}>
-        {error && <p role="alert" className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700"><AlertCircle size={16} className="mt-0.5 shrink-0" />{error}</p>}
+        {error && <p role="alert" ref={(el) => el?.scrollIntoView({ block: 'nearest' })} className="flex items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700"><AlertCircle size={16} className="mt-0.5 shrink-0" />{error}</p>}
         {children}
       </form>
     </FormContext.Provider>
@@ -192,16 +269,14 @@ export function Modal({ title, onClose, children, wide }) {
     return () => el.close();
   }, []);
   return (
-    <dialog ref={ref} aria-labelledby={id} className={cx('modal', wide ? 'max-w-2xl' : 'max-w-md')}
+    <dialog ref={ref} aria-labelledby={id} className={cx('modal', wide ? 'sm:max-w-2xl' : 'sm:max-w-md')}
       onCancel={(e) => { e.preventDefault(); onClose(); }}
       onMouseDown={(e) => e.target === ref.current && onClose()}>
-      <div className="p-5 sm:p-6">
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <h2 id={id} className="text-lg font-bold">{title}</h2>
-          <button type="button" onClick={onClose} aria-label="Close" className="no-print -mt-1 -mr-1 rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
-        </div>
-        {children}
+      <div className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-100 py-3 pr-3 pl-5 sm:pl-6">
+        <h2 id={id} className="min-w-0 text-lg font-bold break-words">{title}</h2>
+        <button type="button" onClick={onClose} aria-label="Close" className="no-print shrink-0 rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X size={18} /></button>
       </div>
+      <div className="modal-body">{children}</div>
     </dialog>
   );
 }
@@ -233,7 +308,7 @@ const TONES = {
   violet: 'bg-violet-50 text-violet-800 ring-violet-600/20',
 };
 const STATUS = {
-  scheduled: 'blue', completed: 'green', cancelled: 'red', 'no-show': 'amber',
+  ordered: 'amber', collected: 'violet', scheduled: 'blue', completed: 'green', cancelled: 'red', 'no-show': 'amber',
   pending: 'amber', sent: 'blue', filled: 'green',
   placed: 'amber', processing: 'blue', ready: 'teal', 'in-transit': 'violet', delivered: 'green',
   active: 'green', suspended: 'red', low: 'red', normal: 'amber', good: 'green',
@@ -241,21 +316,22 @@ const STATUS = {
   requested: 'amber', approved: 'green', declined: 'red', severe: 'red', moderate: 'amber', mild: 'gray',
 };
 export function Badge({ value, children, tone }) {
+  const text = children ?? String(value).replace('-', ' ');
   return (
-    <span className={cx('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ring-1 ring-inset', TONES[tone || STATUS[value] || 'gray'])}>
-      {children ?? String(value).replace('-', ' ')}
+    <span className={cx('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ring-1 ring-inset', TONES[tone || STATUS[value] || 'gray'])}>
+      {typeof text === 'string' ? text.charAt(0).toUpperCase() + text.slice(1) : text}
     </span>
   );
 }
 
 export function PageHeader({ title, subtitle, children }) {
   return (
-    <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-      <div>
+    <div className="mb-6 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
+      <div className="min-w-0">
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
       </div>
-      {children && <div className="flex flex-wrap gap-2">{children}</div>}
+      {children && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto [&>a]:flex-1 [&>button]:flex-1 sm:[&>a]:flex-none sm:[&>button]:flex-none">{children}</div>}
     </div>
   );
 }
@@ -287,12 +363,12 @@ export function Stat({ label, value, icon: Icon, hint, tone = 'teal' }) {
   );
 }
 
-export function Tabs({ tabs, value, onChange, label = 'Filter' }) {
+export function Tabs({ tabs, value, onChange, label = 'Filter', fill }) {
   return (
-    <div role="group" aria-label={label} className="mb-4 flex max-w-full flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1 sm:inline-flex">
+    <div role="group" aria-label={label} className={cx('mb-4 flex max-w-full flex-wrap gap-1 rounded-xl bg-slate-200/60 p-1', !fill && 'sm:inline-flex')}>
       {tabs.map((t) => (
         <button key={t.value} type="button" aria-pressed={value === t.value} onClick={() => onChange(t.value)}
-          className={cx('flex min-h-9 items-center gap-2 rounded-lg px-3 text-sm font-medium whitespace-nowrap transition', value === t.value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>
+          className={cx('flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition', fill ? 'px-1' : 'px-2.5 sm:flex-none', value === t.value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}>
           {t.label}
           {t.count !== undefined && <span className={cx('rounded-full px-1.5 text-xs', value === t.value ? 'bg-brand-100 text-brand-800' : 'bg-slate-300/60')}>{t.count}</span>}
         </button>
@@ -302,6 +378,17 @@ export function Tabs({ tabs, value, onChange, label = 'Filter' }) {
 }
 
 /** A table on wide screens, stacked cards on phones. */
+export function Pager({ data, onPage }) {
+  if (!data || data.pages <= 1) return null;
+  return (
+    <nav aria-label="Pages" className="mt-4 flex items-center justify-between gap-3">
+      <Button small variant="secondary" disabled={data.page <= 1} onClick={() => onPage(data.page - 1)}>Previous</Button>
+      <p className="text-center text-sm text-slate-500">Page {data.page} of {data.pages} · {data.total} in total</p>
+      <Button small variant="secondary" disabled={data.page >= data.pages} onClick={() => onPage(data.page + 1)}>Next</Button>
+    </nav>
+  );
+}
+
 export function Table({ columns, rows, empty = 'Nothing here yet', rowKey = (r) => r._id || r.id }) {
   if (!rows.length) return <Empty title={empty} />;
   return (

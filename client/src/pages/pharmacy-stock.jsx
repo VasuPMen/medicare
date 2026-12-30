@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Boxes, Download, IndianRupee, Minus, Package, PackagePlus, Plus, ReceiptText, ShoppingCart, Trash2 } from 'lucide-react';
 import { api, downloadCsv, fmtDate, fmtDateTime, money, shiftDate, today, toPaise } from '../api';
 import { Badge, BarChart, Button, Card, cx, Empty, Form, Input, Load, Modal, PageHeader, SearchBox, Select, Stat, Submit, Table, Tabs, useData, useToast } from '../ui';
+import { useAuth } from '../auth';
+import { ReceiptSheet } from './records';
 
 const SUPPLIERS = ['MediSupply Inc.', 'PharmaDirect', 'GlobalMeds', 'PharmaWholesale', 'MedExpress'];
 const tomorrow = () => shiftDate(today(), 1);
@@ -146,7 +147,8 @@ export function Checkout() {
   const inv = useData('/pharmacy/inventory');
   const settings = useData('/settings');
   const toast = useToast();
-  const navigate = useNavigate();
+  const { user } = useAuth();
+  const [receipt, setReceipt] = useState(null);
   const [key, setKey] = useState(() => crypto.randomUUID()); // makes retries safe
   const [query, setQuery] = useState('');
   const [name, setName] = useState('');
@@ -211,8 +213,15 @@ export function Checkout() {
     };
     const { order } = await api('/pharmacy/checkout', { method: 'POST', body });
     toast(`Sale ${order.number} complete${order.payment.change ? `. Change ${money(order.payment.change)}` : ''}`);
+    setReceipt({ ...order, prescription: rx && { code: rx.code } });
     setKey(crypto.randomUUID());
-    navigate('/pharmacy-dashboard/orders');
+    setCart({});
+    setName('');
+    setCode('');
+    setRx(null);
+    setReceived('');
+    setMethod('cash');
+    inv.reload();
   }
 
   const found = items.filter((i) => i.medicine.name.toLowerCase().includes(query.toLowerCase()));
@@ -295,6 +304,7 @@ export function Checkout() {
           </Card>
         </div>
       )}</Load>
+      {receipt && <ReceiptSheet order={receipt} pharmacy={user} onClose={() => setReceipt(null)} />}
     </>
   );
 }

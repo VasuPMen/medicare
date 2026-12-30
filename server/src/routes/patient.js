@@ -1,8 +1,10 @@
+import { config } from '../config.js';
+import { appointmentMail } from '../appointmentMail.js';
 import { Router } from 'express';
 import { z } from 'zod';
-import { User, Appointment, Prescription, Order, Message } from '../models.js';
-import { parse, fail, zId, zDate, zTime, zText, zOpt, requireAuth, requireRole, notify, getSettings, toDate, localDate, addDays } from '../lib.js';
-import { freeSlots, priceItems, totals, nextOrderNumber, cancelOrder, tx } from '../services.js';
+import { LabOrder, Report, User, Appointment, Prescription, Order, Message, ClinicalNote } from '../models.js';
+import { parse, fail, historySchema, zId, zDate, zTime, zOpt, requireAuth, requireRole, notify, getSettings, toDate, paginate, zPage } from '../lib.js';
+import { bookableSlots, assertSlot, slotClash, priceItems, totals, nextOrderNumber, cancelOrder, tx } from '../services.js';
 import { publicUser } from './auth.js';
 
 const router = Router();
@@ -27,19 +29,18 @@ router.get('/overview', async (req, res) => {
 });
 
 router.put('/history', async (req, res) => {
-  const list = z.array(zText(150)).max(30);
-  req.user.medicalHistory = parse(z.object({
-    allergies: z.array(z.object({ name: zText(80), severity: z.enum(['mild', 'moderate', 'severe']) })).max(30),
-    conditions: list,
-    surgeries: list,
-    familyHistory: list,
-  }), req.body);
+  req.user.medicalHistory = parse(historySchema, req.body);
   await req.user.save();
   res.json({ user: publicUser(req.user) });
 });
 
+router.get('/notes', async (req, res) => {
+  const notes = await ClinicalNote.find({ patient: req.user._id, shared: true }).sort({ createdAt: -1 }).limit(100).populate('doctor', 'name specialization');
+  res.json({ notes });
+});
+
 router.get('/doctors', async (req, res) => {
-  const doctors = await User.find({ role: 'doctor', status: 'active' }).sort({ name: 1 }).select('name specialization');
+  const doctors = await User.find({ role: 'doctor', status: 'active' }).sort({ name: 1 }).select('name specialization fee availability.days availability.leaves');
   res.json({ doctors });
 });
 
@@ -52,25 +53,21 @@ const activeDoctor = async (id) => {
 router.get('/doctors/:id/slots', async (req, res) => {
   const date = parse(zDate, req.query.date);
   const doctor = await activeDoctor(req.params.id);
-  const today = localDate();
-  res.json({ slots: date < today || date > addDays(today, 60) ? [] : await freeSlots(doctor, date) });
+  res.json({ slots: await bookableSlots(doctor, date) });
 });
 
 router.get('/appointments', async (req, res) => {
-  const items = await Appointment.find({ patient: req.user._id }).sort({ startAt: -1 }).limit(100).populate('doctor', 'name specialization');
-  res.json({ appointments: items });
+  const q = parse(z.object({ view: z.enum(['upcoming', 'past']).optional(), page: zPage }), req.query);
+  const base = { patient: req.user._id };
+  const views = { upcoming: { status: 'scheduled' }, past: { status: { $ne: 'scheduled' } } };
+  const { rows, info } = await paginate(Appointment, { ...base, ...views[q.view] }, {
+    page: q.page,
+    sort: { startAt: q.view === 'upcoming' ? 1 : -1 },
+    refine: (x) => x.populate('doctor', 'name specialization'),
+  });
+  const [upcoming, past] = await Promise.all(['upcoming', 'past'].map((v) => Appointment.countDocuments({ ...base, ...views[v] })));
+  res.json({ appointments: rows, counts: { upcoming, past }, ...info });
 });
-
-async function assertSlot(doctor, date, time) {
-  const today = localDate();
-  if (date < today || date > addDays(today, 60) || !(await freeSlots(doctor, date)).includes(time)) {
-    fail(409, 'That time is no longer available. Please pick another slot.');
-  }
-}
-const clash = (err) => {
-  if (err.code === 11000) fail(409, 'You or the doctor already have an appointment at that time');
-  throw err;
-};
 
 router.post('/appointments', async (req, res) => {
   const data = parse(z.object({
@@ -82,8 +79,9 @@ router.post('/appointments', async (req, res) => {
   await assertSlot(doctor, data.date, data.time);
   const appointment = await Appointment.create({
     patient: req.user._id, doctor: doctor._id, date: data.date, time: data.time,
-    startAt: toDate(data.date, data.time), mode: data.mode, reason: data.reason,
-  }).catch(clash);
+    startAt: toDate(data.date, data.time), mode: data.mode, reason: data.reason, fee: doctor.fee || 0,
+  }).catch(slotClash);
+  appointmentMail(appointment, 'booked');
   await notify(doctor._id, 'New appointment', `${req.user.name} booked ${data.date} at ${data.time}`, '/doctor-dashboard/appointments');
   res.status(201).json({ appointment });
 });
@@ -103,6 +101,7 @@ router.post('/appointments/:id/cancel', async (req, res) => {
   a.status = 'cancelled';
   a.cancelReason = 'Cancelled by patient';
   await a.save();
+  appointmentMail(a, 'cancelled');
   await notify(a.doctor, 'Appointment cancelled', `${req.user.name} cancelled ${a.date} at ${a.time}`, '/doctor-dashboard/appointments');
   res.json({ appointment: a });
 });
@@ -112,15 +111,24 @@ router.post('/appointments/:id/reschedule', async (req, res) => {
   const a = await changeable(req);
   await assertSlot(await activeDoctor(String(a.doctor)), date, time);
   Object.assign(a, { date, time, startAt: toDate(date, time) });
-  await a.save().catch(clash);
+  await a.save().catch(slotClash);
+  appointmentMail(a, 'rescheduled');
   await notify(a.doctor, 'Appointment rescheduled', `${req.user.name} moved to ${date} at ${time}`, '/doctor-dashboard/appointments');
   res.json({ appointment: a });
 });
 
 router.get('/prescriptions', async (req, res) => {
-  const items = await Prescription.find({ patient: req.user._id }).sort({ createdAt: -1 }).limit(100)
-    .populate('doctor', 'name specialization').populate('pharmacy', 'pharmacyName address');
-  res.json({ prescriptions: items });
+  const q = parse(z.object({ view: z.enum(['active', 'history']).optional(), page: zPage }), req.query);
+  const base = { patient: req.user._id };
+  const active = [{ status: 'sent' }, { status: 'pending', expiresAt: { $gt: new Date() } }];
+  const views = { active: { $or: active }, history: { $nor: active } };
+  const { rows, info } = await paginate(Prescription, { ...base, ...views[q.view] }, {
+    page: q.page,
+    sort: { createdAt: -1 },
+    refine: (x) => x.populate('doctor', 'name specialization').populate('pharmacy', 'pharmacyName address'),
+  });
+  const [current, history] = await Promise.all(['active', 'history'].map((v) => Prescription.countDocuments({ ...base, ...views[v] })));
+  res.json({ prescriptions: rows, counts: { active: current, history }, ...info });
 });
 
 const linesOf = (rx) => rx.items.map((i) => ({ medicine: i.medicine, name: i.name, qty: i.quantity }));
@@ -186,19 +194,86 @@ router.post('/prescriptions/:id/refill', async (req, res) => {
   if (rx.refillStatus === 'approved') fail(409, 'This prescription was already refilled');
   rx.refillStatus = 'requested';
   await rx.save();
-  await notify(rx.doctor, 'Refill requested', `${req.user.name} asked to refill ${rx.code}`, '/doctor-dashboard/prescriptions');
+  await notify(rx.doctor, 'Refill requested', `${req.user.name} asked to refill ${rx.code}`, `/doctor-dashboard/patients/${req.user._id}`);
   res.json({ prescription: rx });
 });
 
 router.get('/orders', async (req, res) => {
-  const orders = await Order.find({ patient: req.user._id }).sort({ createdAt: -1 }).limit(100).populate('pharmacy', 'pharmacyName address phone');
-  res.json({ orders });
+  const { page } = parse(z.object({ page: zPage }), req.query);
+  const { rows, info } = await paginate(Order, { patient: req.user._id }, {
+    page, sort: { createdAt: -1 }, refine: (x) => x.populate('pharmacy', 'pharmacyName address phone licenseNumber'),
+  });
+  res.json({ orders: rows, ...info });
 });
 
 router.post('/orders/:id/cancel', async (req, res) => {
   const order = await own(Order, req.params.id, req.user._id, 'Order');
   if (order.status !== 'placed') fail(409, 'The pharmacy has started this order. Please contact them to cancel.');
   res.json({ order: await cancelOrder(order._id, req.user._id, 'Cancelled by patient') });
+});
+
+router.get('/labs', async (req, res) => {
+  res.json({ labs: await User.find({ role: 'lab', status: 'active' }).sort({ labName: 1 }).select('labName address phone') });
+});
+
+router.get('/lab-orders', async (req, res) => {
+  const q = parse(z.object({ page: zPage }), req.query);
+  const { rows, info } = await paginate(LabOrder, { patient: req.user._id }, {
+    page: q.page,
+    sort: { createdAt: -1 },
+    refine: (x) => x.populate('doctor', 'name').populate('lab', 'labName address phone').populate('refunds.lab', 'labName'),
+  });
+  const files = await Report.find({ labOrder: { $in: rows.map((o) => o._id) }, patient: req.user._id }).select('labOrder title extension');
+  res.json({ orders: rows.map((o) => ({ ...o.toObject(), files: files.filter((f) => String(f.labOrder) === String(o._id)) })), ...info });
+});
+
+router.post('/lab-orders/:id/send', async (req, res) => {
+  const { labId } = parse(z.object({ labId: zId }), req.body);
+  const lab = await User.findOne({ _id: labId, role: 'lab', status: 'active' });
+  if (!lab) fail(404, 'Laboratory not found');
+  const order = await LabOrder.findOneAndUpdate({ _id: parse(zId, req.params.id), patient: req.user._id, status: 'ordered' }, { status: 'sent', lab: lab._id });
+  if (!order) fail(409, 'This order cannot be sent');
+  await notify(lab._id, 'New test order', `${req.user.name} sent ${order.code}`, '/lab-dashboard/orders');
+  res.json({ ok: true });
+});
+
+router.post('/lab-orders/:id/withdraw', async (req, res) => {
+  const order = await LabOrder.findOneAndUpdate(
+    { _id: parse(zId, req.params.id), patient: req.user._id, status: 'sent', 'payment.status': 'unpaid' },
+    { status: 'ordered', $unset: { lab: 1 } },
+  );
+  if (!order) fail(409, 'This order can no longer be withdrawn');
+  await notify(order.lab, 'Order withdrawn', `${req.user.name} withdrew ${order.code}`, '/lab-dashboard/orders');
+  res.json({ ok: true });
+});
+
+// No money moves and no card details are asked for. Real payments need a payment provider.
+const demoMethod = (req) => {
+  if (!config.demoPayments) fail(403, 'Online payment is not available. Please pay at the counter.');
+  const { method } = parse(z.object({ method: z.enum(['upi', 'card']) }), req.body);
+  return { upi: 'UPI (demo)', card: 'Card (demo)' }[method];
+};
+
+router.post('/appointments/:id/pay', async (req, res) => {
+  const method = demoMethod(req);
+  const a = await Appointment.findOneAndUpdate(
+    { _id: parse(zId, req.params.id), patient: req.user._id, 'bill.status': 'unpaid' },
+    { 'bill.status': 'paid', 'bill.method': method, 'bill.paidAt': new Date() },
+  );
+  if (!a) fail(409, 'This visit has no unpaid bill');
+  await notify(a.doctor, 'Bill paid', `${req.user.name} paid ${a.bill.number} by ${method}`, `/doctor-dashboard/appointments/${a._id}`);
+  res.json({ ok: true });
+});
+
+router.post('/lab-orders/:id/pay', async (req, res) => {
+  const method = demoMethod(req);
+  const order = await LabOrder.findOneAndUpdate(
+    { _id: parse(zId, req.params.id), patient: req.user._id, status: { $in: ['sent', 'collected', 'completed'] }, 'payment.status': 'unpaid' },
+    { payment: { status: 'paid', method, paidAt: new Date() } },
+  );
+  if (!order) fail(409, 'This order has nothing to pay');
+  await notify(order.lab, 'Order paid', `${order.code} was paid by ${method}`, '/lab-dashboard/orders');
+  res.json({ ok: true });
 });
 
 export default router;
